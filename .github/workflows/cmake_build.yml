@@ -57,7 +57,10 @@ jobs:
           if ($cfg -eq "MinSizeRel")     { $mapArgs += "-DCMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL=Release" }
           if ($cfg -eq "RelWithDebInfo") { $mapArgs += "-DCMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO=Release" }
           Write-Host "CMAKE_BUILD_TYPE=$cfg / conan build_type=$conanCfg"
-          cmake -S . -B build "-DCMAKE_BUILD_TYPE=$cfg" "-DCONAN_INSTALL_BUILD_CONFIGURATIONS=$conanCfg" @mapArgs "-DGTPROXY_BUILD_VERSION=${{ github.run_number }}"
+          # HTTPLIB_USE_OPENSSL_IF_AVAILABLE pulls in whatever OpenSSL happens to sit on
+          # PATH (the runner ships one inside Git for Windows); the proxy uses the Conan
+          # LibreSSL build instead, which keeps the resulting exe self-contained
+          cmake -S . -B build "-DCMAKE_BUILD_TYPE=$cfg" "-DCONAN_INSTALL_BUILD_CONFIGURATIONS=$conanCfg" "-DHTTPLIB_USE_OPENSSL_IF_AVAILABLE=OFF" @mapArgs "-DGTPROXY_BUILD_VERSION=${{ github.run_number }}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build
