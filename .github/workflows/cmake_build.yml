@@ -47,7 +47,7 @@ jobs:
           restore-keys: conan-${{ runner.os }}-
 
       - name: Configure CMake (Conan dependencies are installed here)
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=$env:BUILD_TYPE -DGTPROXY_BUILD_VERSION=${{ github.run_number }}
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=$env:BUILD_TYPE -DCONAN_INSTALL_BUILD_CONFIGURATIONS=$env:BUILD_TYPE -DGTPROXY_BUILD_VERSION=${{ github.run_number }}
 
       - name: Build
         run: cmake --build build --config $env:BUILD_TYPE --parallel
