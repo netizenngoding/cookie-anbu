@@ -113,13 +113,45 @@ jobs:
           foreach ($conanHome in ($homes | Sort-Object -Unique)) {
             $pkgCache = Join-Path $conanHome "p"
             if (-not (Test-Path -LiteralPath $pkgCache)) { Write-Host "conan cache not found: $pkgCache"; continue }
-            Write-Host "scanning conan cache: $pkgCache"
-            Get-ChildItem -Path $pkgCache -Recurse -File -Filter *.dll |
-              Where-Object { $_.Length -lt 60MB } |
+            $cacheDlls = Get-ChildItem -Path $pkgCache -Recurse -File -Filter *.dll -ErrorAction SilentlyContinue
+            Write-Host "conan cache $pkgCache -> $($cacheDlls.Count) dll(s)"
+            $cacheDlls | Where-Object { $_.Length -lt 60MB } |
               ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $out -Force }
           }
 
-          # 5) MSVC runtime DLLs so the artifact also runs without the VC++ redistributable
+          # 5) resolve every non-system dependency of the exe (dumpbin from MSVC)
+          $dumpbin = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if ($dumpbin) {
+            $dump = & $dumpbin.FullName /nologo /dependents $exe.FullName | Out-String
+            Write-Host $dump
+            $deps = [regex]::Matches($dump, "(?m)^\s+([^\s]+\.dll)\s*$") | ForEach-Object { $_.Groups[1].Value }
+            $systemPrefixes = @("api-ms-win-", "ext-ms-")
+            $roots = @()
+            if ($env:USERPROFILE) { $roots += (Join-Path $env:USERPROFILE ".conan2") }
+            $roots += "C:\Program Files\Git", "C:\Program Files\OpenSSL-Win64", "C:\hostedtoolcache", "C:\Program Files\Microsoft Visual Studio"
+            foreach ($dep in ($deps | Sort-Object -Unique)) {
+              if (Test-Path -LiteralPath (Join-Path $out $dep)) { continue }
+              if ($systemPrefixes | Where-Object { $dep.StartsWith($_) }) { continue }
+              if (Test-Path -LiteralPath (Join-Path $env:SystemRoot "System32\$dep")) { continue }
+              $hit = $null
+              foreach ($root in $roots) {
+                if (-not (Test-Path -LiteralPath $root)) { continue }
+                $hit = Get-ChildItem -Path $root -Recurse -File -Filter $dep -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($hit) { break }
+              }
+              if ($hit) {
+                Copy-Item -LiteralPath $hit.FullName -Destination $out -Force
+                Write-Host "bundled $dep from $($hit.DirectoryName)"
+              } else {
+                Write-Warning "dependency not found on the runner: $dep"
+              }
+            }
+          } else {
+            Write-Warning "dumpbin not found, skipping dependency resolution"
+          }
+
+          # 6) MSVC runtime DLLs so the artifact also runs without the VC++ redistributable
           $crt = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory -ErrorAction SilentlyContinue |
             Select-Object -First 1
           if ($crt) {
@@ -129,7 +161,7 @@ jobs:
             Write-Warning "MSVC redistributable CRT folder not found"
           }
 
-          # 6) runtime folders the proxy needs next to the exe
+          # 7) runtime folders the proxy needs next to the exe
           foreach ($dir in @("resources", "scripts")) {
             $src = Join-Path $exe.DirectoryName $dir
             if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination $out -Recurse -Force }
@@ -138,7 +170,6 @@ jobs:
           $dllCount = (Get-ChildItem -Path $out -Filter *.dll -File).Count
           Get-ChildItem -Path $out | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
           Write-Host "DLL count: $dllCount"
-          if ($dllCount -eq 0) { Write-Warning "No DLL was collected; the exe may not run standalone" }
 
       - name: Upload artifact
         uses: actions/upload-artifact@v6
