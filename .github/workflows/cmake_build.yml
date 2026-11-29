@@ -110,8 +110,8 @@ jobs:
           $configHome = & conan config home 2>$null
           if ($configHome) { $homes += ($configHome | Select-Object -First 1).Trim() }
           if ($env:USERPROFILE) { $homes += (Join-Path $env:USERPROFILE ".conan2") }
-          foreach ($home in ($homes | Sort-Object -Unique)) {
-            $pkgCache = Join-Path $home "p"
+          foreach ($conanHome in ($homes | Sort-Object -Unique)) {
+            $pkgCache = Join-Path $conanHome "p"
             if (-not (Test-Path -LiteralPath $pkgCache)) { Write-Host "conan cache not found: $pkgCache"; continue }
             Write-Host "scanning conan cache: $pkgCache"
             Get-ChildItem -Path $pkgCache -Recurse -File -Filter *.dll |
