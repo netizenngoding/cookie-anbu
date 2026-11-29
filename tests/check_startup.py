@@ -17,7 +17,8 @@ def main(executable):
 
         env = os.environ.copy()
         if os.name == "nt":
-            windows = Path(env["SystemRoot"])
+            # os.environ normalizes Windows keys; its plain dict copy does not.
+            windows = Path(os.environ["SystemRoot"])
             env["PATH"] = os.pathsep.join(map(str, (windows / "System32", windows)))
 
         def check(code, message, args=("--check",)):
