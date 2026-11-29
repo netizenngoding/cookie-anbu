@@ -1,0 +1,55 @@
+CARA DAPAT GTProxy.exe (Windows) DARI SOURCE YANG SUDAH DIPATCH
+===============================================================
+
+Opsi A — GitHub Actions (gratis, ~5 menit, TIDAK butuh VS/CMake lokal)
+---------------------------------------------------------------------
+Repo ini sudah punya workflow Windows: .github/workflows/cmake_build.yml
+(runner windows-2022, otomatis bundling GTProxy.exe + semua DLL).
+
+1. Buat repo baru di GitHub, lalu push isi GTProxy-5.58-patched-source.zip:
+      git init
+      git add .
+      git commit -m "GTProxy patch 5.58"
+      git remote add origin https://github.com/USERNAME/GTProxy-5.58.git
+      git push -u origin main
+
+2. Buka tab Actions -> pilih workflow "Build" -> Run workflow
+   (buildType: Release).
+
+3. Setelah selesai (~5 menit), download artifact "gtproxy-<sha>".
+   Isinya: GTProxy.exe + DLL (fmt, spdlog, libressl, zlib, lua, dll).
+
+4. Extract, lalu pastikan folder resources/ (dari zip resources)
+   ada di sebelah GTProxy.exe.
+
+Opsi B — Build lokal di Windows
+-------------------------------
+Prasyarat:
+  - Visual Studio 2022 (workload "Desktop development with C++")
+  - CMake >= 3.24
+  - Python 3.5+ dan Conan 2:
+        pip install "conan>2.0"
+        conan profile detect --force
+
+Langkah (jalankan di folder source):
+      mkdir build
+      cd build
+      cmake .. -DCMAKE_BUILD_TYPE=Release
+      cmake --build . --config Release
+
+Hasil:
+  build\src\Release\GTProxy.exe
+  build\conan\build\*.dll        <-- copy semua DLL ke folder exe
+
+Susun folder akhir seperti ini:
+  GTProxy\
+    GTProxy.exe
+    fmt.dll, spdlog.dll, libssl-*.dll, libcrypto-*.dll, lua.dll, zlib1.dll, ... (semua DLL)
+    resources\
+        cert.pem   (yang baru, valid s/d 2036)
+        key.pem
+        items.dat  (boleh dihapus, nanti di-download ulang)
+
+Catatan: GTProxy tidak punya .exe "installer"; distribusinya folder portabel.
+Kalau kamu dapat installer dari tempat lain yang terenkripsi, itu bukan
+build resmi — pakai build sendiri (Opsi A/B) supaya kode dan cert-nya jelas.

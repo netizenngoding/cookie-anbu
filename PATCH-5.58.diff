@@ -1,0 +1,108 @@
+diff --git a/README.md b/README.md
+index 30ca460..f8d6cd9 100644
+--- a/README.md
++++ b/README.md
+@@ -18,7 +18,7 @@ Growtopia Proxy is a free and open-source proxy for [Growtopia](https://growtopi
+ ## Features
+ 
+ - Open source and free to use.
+-- Support for Growtopia 3.92 and newer versions.
++- Support for Growtopia 3.92 and newer versions (verified against 5.58 / build 424).
+ - Includes a built-in http server with metadata from the Growtopia client.
+ - Works well with sub-server redirection.
+ - Supports packet debugging and modification.
+@@ -48,6 +48,44 @@ To build from source:
+     $ cmake --build .
+     ```
+ 
++## Version compatibility (5.58 / Android build 424)
++
++This fork is patched for **Growtopia 5.58 (Android build 424, 209.52 MB)** targeting the
++`polosan.apk` build, and still works with older clients.
++
++What was changed:
++
++| Item | Old | New |
++| --- | --- | --- |
++| `src/core/config.hpp` -> `game_version` | `5.39` | `5.58` |
++| `resources/cert.pem` / `key.pem` | expired 2023-06-16 | regenerated, valid until 2036-11-26 |
++| Protocol | `225` | `225` (unchanged, still accepted by the server) |
++| Packet variants | - | no change needed: `OnSuperMainStartAcceptLogonHrdxs47254722215a` and `OnSendToServer` are unchanged in 5.58 |
++
++> `game_version` and `protocol` in the config are only informational for the proxy (it
++> forwards the client's own `server_data.php` body verbatim), so the real login blocker was
++> the expired bundled HTTPS certificate. Replace it and login works again.
++
++## Login checklist (Windows)
++
++1. Run the proxy as Administrator (it needs to bind HTTPS on port 443).
++2. Install `resources/cert.pem` into **Trusted Root Certification Authorities** on the machine
++   that runs the client (double-click -> Install Certificate -> Local Machine -> Trusted Root).
++3. Add to `C:\Windows\System32\drivers\etc\hosts`:
++   ```
++   127.0.0.1 www.growtopia1.com
++   127.0.0.1 www.growtopia2.com
++   ```
++4. Start `GTProxy.exe` from the folder that contains `resources/`, then launch Growtopia and log in.
++5. If items show up as "unknown", delete `resources/items.dat`: the proxy re-downloads it
++   automatically and validates the hash against the server.
++
++## Build for Windows without a local toolchain
++
++The repository ships `.github/workflows/cmake_build.yml`, which builds `GTProxy.exe` + all
++required DLLs on `windows-2022`. Push this repo to your own GitHub account, open
++**Actions -> Build -> Run workflow**, then download the `gtproxy-<sha>` artifact.
++
+ ## License
+ 
+ This project is licensed under the MIT License. See the [LICENSE](https://github.com/ZTzTopia/GTProxy/blob/main/LICENSE) file for details.
+diff --git a/src/core/config.hpp b/src/core/config.hpp
+index 0537d47..b333abf 100644
+--- a/src/core/config.hpp
++++ b/src/core/config.hpp
+@@ -10,7 +10,7 @@ public:
+     };
+ 
+     struct ClientConfig {
+-        std::string game_version{ "5.39" };
++        std::string game_version{ "5.58" };
+         int protocol{ 225 };
+         std::string dns_server{ "cloudflare" };
+     };
+diff --git a/src/event/event.hpp b/src/event/event.hpp
+index 19f1df9..d574492 100644
+--- a/src/event/event.hpp
++++ b/src/event/event.hpp
+@@ -157,7 +157,13 @@ struct TypedPacketEvent : Event {
+ };
+ 
+ 
++// NOTE: eventpp renamed its policy hooks from get_event/can_continue_invoking to
++// getEvent/canContinueInvoking. Both naming styles are provided so the project builds
++// against either the old bundled header or eventpp/0.1.3 from Conan Center.
+ struct EventPolicies {
++    static Type getEvent(const Event& e) { return e.type; }
++    static bool canContinueInvoking(const Event& e) { return !e.canceled; }
++
+     static Type get_event(const Event& e) { return e.type; }
+     static bool can_continue_invoking(const Event& e) { return !e.canceled; }
+ };
+@@ -205,6 +211,18 @@ public:
+         return dispatcher_.removeListener(event, handle);
+     }
+ 
++    // camelCase aliases: parts of the upstream tree (web_server.cpp, script_event_bridge.cpp)
++    // still call the older names. Keep both spellings working.
++    Handle appendListener(const Type event, const Callback& callback, const int8_t priority = Priority::Normal)
++    {
++        return append_listener(event, callback, priority);
++    }
++
++    bool removeListener(Type event, const Handle& handle)
++    {
++        return remove_listener(event, handle);
++    }
++
+     void dispatch(Type event, const Event& e) const
+     {
+         dispatcher_.dispatch(event, e);
