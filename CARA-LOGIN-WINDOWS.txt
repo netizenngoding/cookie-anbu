@@ -1,101 +1,32 @@
-==========================================================
- GTProxy — PATCH Growtopia 5.58 (Android build 424)
- Target build: polosan.apk (209.52 MB, versionName 5.58)
-==========================================================
+Windows — cek startup dan pilih GTPS
 
-APA YANG BERUBAH
-----------------
-1. resources/cert.pem + key.pem  ->  DIGANTI.
-   Sertifikat lama bawaan repo sudah EXPIRED sejak 16 Juni 2023.
-   Setelah expired, handshake HTTPS ke https://www.growtopia1.com
-   ditolak -> client tidak dapat server_data.php -> login gagal.
-   Sertifikat baru valid sampai 26 November 2036, SAN lengkap:
-   growtopia1.com, growtopia2.com, *.growtopia1.com, *.growtopia2.com
+1. Ekstrak seluruh artifact Windows ke folder yang bisa kamu tulis. Jangan
+   jalankan dari dalam ZIP atau memindahkan Proxy.exe tanpa DLL dan resources/.
+   Klik Start-Proxy.cmd: folder kerja otomatis benar dan pesan kegagalan tetap
+   terlihat. Jika Windows melaporkan DLL hilang, program belum masuk ke main();
+   ekstrak lagi paket yang lengkap. Jangan unduh DLL lepas dari situs acak.
 
-2. src/core/config.hpp -> game_version "5.39" menjadi "5.58".
+2. Dari PowerShell di folder itu, jalankan .\Proxy.exe --check. Ini membuat
+   config.json jika belum ada dan mengecek konfigurasi serta pasangan PEM lokal.
+   Tidak membuka port, menghubungi GTPS, atau membuktikan kompatibilitas klien.
 
-3. protocol tetap 225 dan tidak perlu diubah.
-   Field game_version / protocol di config hanya informatif: proxy
-   meneruskan body server_data.php milik client apa adanya.
+3. Untuk memilih GTPS, ubah bagian server di config.json, misalnya:
 
-4. Struktur paket 5.58 TIDAK berubah. Library 5.58 masih berisi
-   OnSuperMainStartAcceptLogonHrdxs47254722215a dan OnSendToServer
-   (dicek langsung dengan strings ke libgrowtopia.so), jadi
-   src/packet/game/server.hpp tidak perlu diutak-atik.
+   "server": { "address": "gtps.example.net", "https_port": 443, "port": 16999 }
 
-CARA PALING CEPAT (tanpa compile)
----------------------------------
-EXE Windows TIDAK memuat sertifikat. cert.pem, key.pem dan items.dat
-adalah file runtime di folder resources/. Jadi cukup:
+   address = domain milik operator GTPS atau IPv4 saja, bukan URL atau baris hosts.
+   https_port = port HTTPS metadata GTPS. port = port UDP lokal untuk klien.
+   Simpan lalu restart. Jika memakai IP langsung, sertifikat HTTPS server harus
+   valid untuk IP tersebut. Jika tidak, minta domain yang cocok dari operator.
+   Gunakan klien/profil GTPS yang mendukung endpoint kustom dan akun khusus GTPS.
+   Jangan arahkan domain login resmi ke IP pihak lain atau mempercayai cert.pem
+   bawaan repo sebagai root Windows: private key pasangannya ikut dibagikan.
 
-1. Cek rilis Windows untuk fork ini di
-   https://github.com/netizenngoding/cookie-anbu/releases
-   Kalau belum ada rilis, lihat opsi GitHub Actions di BUILD-WINDOWS.txt.
-2. Extract foldernya.
-3. Timpa folder resources/ dengan isi GTProxy-resources-fixed.zip
-   (cert.pem, key.pem).  <-- INI YANG MEMPERBAIKI LOGIN
-4. Ikuti LANGKAH SETUP di bawah.
+4. Saat dijalankan normal, HTTPS mendengarkan di 127.0.0.1:443. Jika port
+   sibuk, cek proses pemiliknya (Get-NetTCPConnection -LocalPort 443 -State Listen).
+   Gagal memuat PEM dan gagal bind adalah dua error berbeda. Baca error pertama.
+   Jika meminta bantuan, kirim hanya baris error startup atau kode keluar;
+   jangan bagikan token, cookie, kata sandi, private key atau seluruh log sesi.
 
-MODERN: build sendiri (opsional)
---------------------------------
-Lihat BUILD-WINDOWS.txt. Sumber yang sudah dipatch ada di
-GTProxy-5.58-patched-source.zip.
-
-LANGKAH SETUP (WAJIB, URUT)
----------------------------
-1. Jalankan GTProxy.exe sebagai ADMINISTRATOR.
-   Port HTTPS 443 butuh hak admin.
-
-2. Percayai sertifikatnya (sekali saja):
-   - Klik 2x resources/cert.pem
-   - Install Certificate -> Local Machine
-   - "Place all certificates in the following store"
-   - Browse -> Trusted Root Certification Authorities
-   - Finish.  (Kalau muncul peringatan keamanan, pilih Yes.)
-
-   Tanpa langkah ini client akan menolak sertifikat dan login
-   tetap gagal walau proxy jalan.
-
-3. Edit hosts file:
-   C:\Windows\System32\drivers\etc\hosts
-   Tambahkan 2 baris:
-       127.0.0.1 www.growtopia1.com
-       127.0.0.1 www.growtopia2.com
-
-   Catatan: kalau kamu main lewat HP/emulator, pakai IP LAN PC
-   (misal 192.168.1.10) di hosts perangkat, bukan 127.0.0.1.
-
-4. Start GTProxy.exe DARI folder yang berisi resources/
-   (kalau dijalankan dari folder lain, cert.pem tidak ketemu ->
-   server HTTPS gagal bind -> login gagal).
-
-5. Buka Growtopia, login seperti biasa.
-
-TANDA BERHASIL
---------------
-Di log proxy akan terlihat:
-  - "Original server_data.php response:"  (request masuk dari client)
-  - "Connecting to Growtopia server at <ip>:<port>"
-  - "Successfully parsed items.dat (version ..., count ...)"
-  - paket OnSendToServer / OnSuperMainStartAcceptLogon muncul
-
-KALAU MASIH GAGAL
------------------
-a) Log TIDAK menampilkan apa pun saat client login
-   -> hosts belum benar / proxy tidak jalan sebagai admin /
-      port 443 dipakai proses lain. Cek: netstat -ano | findstr :443
-
-b) Ada request server_data.php tapi client berhenti di "Connecting"
-   -> sertifikat belum dipercaya (ulangi langkah 2, cek di
-      certmgr.msc -> Trusted Root Certification Authorities).
-
-c) Error soal item / item tidak muncul
-   -> hapus resources/items.dat, proxy akan download ulang dan
-      cek hash ke server.
-
-d) Pakai VPN kalau IP kamu di-flag server (kasus umum di Indonesia):
-   server Growtopia bisa menolak IP rumah. Nyalakan VPN sebelum
-   login dan pastikan proxy ikut lewat jalur VPN.
-
-elevated note: kalau antivirus/firewall minta izin untuk bind port
-443, pilih Allow.
+Klien v5.62 belum teruji di sini. Mengubah client.game_version bukan pembaruan
+protokol; bandingkan masalah startup dengan kegagalan sesudah menekan Play Online.

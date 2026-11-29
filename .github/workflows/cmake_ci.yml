@@ -54,9 +54,13 @@ jobs:
 
       - name: Move program and binary
         run: |
-          mkdir ${{github.workspace}}\output
-          copy ${{github.workspace}}\build\src\${{env.BUILD_TYPE}}\*.exe ${{github.workspace}}\output
-          copy ${{github.workspace}}\build\conan\build\*.dll ${{github.workspace}}\output
+          $bin = "build/src/${{ env.BUILD_TYPE }}"
+          New-Item -ItemType Directory -Force output | Out-Null
+          Copy-Item "$bin/Proxy.exe", "$bin/Start-Proxy.cmd", "$bin/resources", "$bin/scripts" -Destination output -Recurse
+          Get-ChildItem build -Recurse -File -Filter *.dll | Copy-Item -Destination output -Force
+
+      - name: Check packaged startup (offline)
+        run: python tests/check_startup.py output/Proxy.exe
 
       - name: Upload artifact
         uses: actions/upload-artifact@v6

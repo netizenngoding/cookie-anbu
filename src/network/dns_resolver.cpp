@@ -6,7 +6,7 @@
 #include <magic_enum/magic_enum.hpp>
 #include <spdlog/spdlog.h>
 
-#include "../utils/network.hpp"
+#include "../utils/host.hpp"
 
 namespace network {
 struct DnsAnswer {
@@ -88,16 +88,15 @@ DnsResult DnsResolver::resolve_domain(const std::string& domain) const
         return { status, {} };
     }
 
-    if (dns_response.answer.empty()) {
-        return { DnsStatus::NameError, {} };
+    for (const auto& answer : dns_response.answer) {
+        if (utils::network::is_valid_ip_address(answer.data)) return { status, answer.data };
     }
-
-    return { status, dns_response.answer.back().data };
+    return { DnsStatus::NameError, {} };
 }
 
 std::string DnsResolver::resolve_ip(const std::string& host) const
 {
-    if (utils::network::classify_host(host) != utils::network::HostType::Hostname) {
+    if (utils::network::is_valid_ip_address(host)) {
         return host;
     }
 

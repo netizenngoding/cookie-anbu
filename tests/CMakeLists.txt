@@ -3,6 +3,7 @@ project(GTProxy_tests)
 find_package(GTest REQUIRED)
 
 add_executable(GTProxy_tests
+    utils/test_host.cpp
     utils/test_text_parse.cpp
     utils/test_byte_stream.cpp)
 

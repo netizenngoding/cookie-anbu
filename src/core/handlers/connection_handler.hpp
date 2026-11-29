@@ -33,7 +33,7 @@ private:
     Config& config_;
 
     std::string pending_address_;
-    uint16_t pending_port_;
+    std::uint16_t pending_port_{}; // Zero until the upstream announces a redirect.
 
     std::vector<event::ScopedHandle> handles_;
 };

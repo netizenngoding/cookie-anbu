@@ -1,13 +1,16 @@
 #include "config.hpp"
 
+#include <filesystem>
 #include <glaze/glaze.hpp>
 #include <spdlog/spdlog.h>
+
+#include "../utils/host.hpp"
 
 namespace core {
 Config::Config()
 {
     if (const auto read_ec = glz::read_file_json(config_, "config.json", std::string{})) {
-        if (read_ec.ec != glz::error_code::file_open_failure) {
+        if (read_ec.ec != glz::error_code::file_open_failure || std::filesystem::exists("config.json")) {
             throw std::runtime_error{
                 fmt::format("Failed to load configuration file: {}", glz::format_error(read_ec))
             };
@@ -21,12 +24,16 @@ Config::Config()
         }
 
         spdlog::info("Default configuration file \"config.json\" created successfully.");
-        return;
     }
 
-    // TODO: Add missing keys when new fields are added
-
-    spdlog::info("Config file \"config.json\" is all loaded up and ready to go!");
+    const auto& server = config_.server;
+    if (!utils::network::is_valid_server_address(server.address)) {
+        throw std::runtime_error{ "config.json: server.address must be a bare IPv4 address or DNS name (no URL, port or hosts-file entry)" };
+    }
+    if (server.https_port < 1 || server.https_port > 65535 || server.port < 1 || server.port > 65535) {
+        throw std::runtime_error{ "config.json: server.https_port and server.port must be between 1 and 65535" };
+    }
+    spdlog::info("Configured HTTPS upstream: {}:{}; local game port: {}", server.address, server.https_port, server.port);
 }
 }
 

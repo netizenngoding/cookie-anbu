@@ -45,7 +45,10 @@ bool Client::connect(const std::string& host, std::uint16_t port)
     }
 
     ENetAddress address{};
-    enet_address_set_host(&address, host.c_str());
+    if (enet_address_set_host(&address, host.c_str()) != 0) {
+        spdlog::error("Failed to resolve game endpoint {}", host);
+        return false;
+    }
     address.port = port;
 
     peer_ = enet_host_connect(host_, &address, 2, 0);

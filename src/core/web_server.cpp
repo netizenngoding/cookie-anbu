@@ -1,14 +1,32 @@
 #include "web_server.hpp"
 
+#include <charconv>
+#include <stdexcept>
+
 #include <fmt/format.h>
-#include <magic_enum/magic_enum.hpp>
 #include <spdlog/spdlog.h>
 
+#include "../utils/host.hpp"
 #include "../utils/text_parse.hpp"
-// ReSharper disable once CppUnusedIncludeDirective
-#include "../utils/formatter/text_parse_formatter.hpp"
 
 namespace core {
+namespace {
+constexpr auto cert_path = "./resources/cert.pem";
+constexpr auto key_path = "./resources/key.pem";
+
+void require_tls_resources(const httplib::SSLServer& server)
+{
+    if (!server.is_valid()) {
+        throw std::runtime_error{ "Cannot load the local TLS certificate/key. Check resources/cert.pem and resources/key.pem in the working directory (readable, matching PEM files)." };
+    }
+}
+}
+
+void WebServer::check_tls_resources()
+{
+    require_tls_resources(httplib::SSLServer{ cert_path, key_path });
+}
+
 WebServer::WebServer(
     Config& config,
     event::Dispatcher& dispatcher,
@@ -20,27 +38,35 @@ WebServer::WebServer(
     , client_{ client }
     , server_{ server }
     , dns_resolver_{ network::create_dns_provider(config_.get_client_config().dns_server) }
-    , https_server_{ "./resources/cert.pem", "./resources/key.pem" }
-    , pending_port_{ 65535 }
+    , https_server_{ cert_path, key_path }
 {
+    require_tls_resources(https_server_);
     setup_server();
-
-    if (!https_server_.bind_to_port("0.0.0.0", 443)) {
-        spdlog::error("Failed to bind to port 443");
-        return;
-    }
 
     dispatcher_.appendListener(event::Type::ClientConnect, [this](const event::Event& e) { on_client_connect(e); });
     dispatcher_.appendListener(event::Type::ClientDisconnect, [this](const event::Event& e) { on_client_disconnect(e); });
 
-    spdlog::info("HTTPS server listening on port 443");
-    server_thread_ = std::thread{ &WebServer::listen_internal, this };
+    // Register routes before starting the worker. Do not leave a half-started
+    // proxy on a bind failure or call stop() before listen() has started.
+    server_thread_ = std::thread{ [this] {
+        if (!https_server_.listen("127.0.0.1", 443)) {
+            spdlog::error("Local HTTPS listener stopped on 127.0.0.1:443");
+        }
+    } };
+    https_server_.wait_until_ready();
+    if (!https_server_.is_running()) {
+        server_thread_.join();
+        throw std::runtime_error{ "Cannot start local HTTPS on 127.0.0.1:443. Check whether TCP port 443 is already in use or reserved." };
+    }
+    spdlog::info("Local HTTPS listening on 127.0.0.1:443");
 }
 
 WebServer::~WebServer()
 {
-    https_server_.stop();
-    server_thread_.join();
+    if (server_thread_.joinable()) {
+        https_server_.stop();
+        server_thread_.join();
+    }
 }
 
 void WebServer::setup_server()
@@ -68,70 +94,39 @@ void WebServer::setup_server()
             res.set_content("Unknown Exception", "text/plain");
         }
     });
-}
 
-void WebServer::listen_internal()
-{
     https_server_.Post("/growtopia/server_data.php", [this](
         const httplib::Request& req,
         httplib::Response& res
     ) -> bool {
-        if (!req.headers.empty()) {
-            spdlog::info("Headers:");
-            for (const auto& [key, value] : req.headers) {
-                spdlog::info("\t{}: {}", key, value);
-            }
-        }
-
-        if (!req.params.empty()) {
-            spdlog::info("Params:");
-            spdlog::info("\t{}", httplib::detail::params_to_query_str(req.params));
-        }
-
-        if (!req.body.empty()) {
-            spdlog::info("Body:");
-            spdlog::info("\t{}", req.body);
-        }
-
-        std::string server_address = config_.get_server_config().address;
-        std::string resolved_ip = dns_resolver_.resolve_ip(server_address);
-
-        if (resolved_ip.empty()) {
-            res.status = 500;
-            res.set_content("Failed to resolve server address", "text/plain");
+        const auto& upstream = config_.get_server_config();
+        const auto ip = dns_resolver_.resolve_ip(upstream.address);
+        if (ip.empty()) {
+            res.status = 502;
+            res.set_content("Failed to resolve configured upstream", "text/plain");
             return true;
         }
 
-        httplib::Client cli{ fmt::format("https://{}", resolved_ip) };
-        cli.enable_server_certificate_verification(false);
-
-        httplib::Headers headers{
-            { "User-Agent", req.get_header_value("User-Agent") },
-            { "Host", server_address }
-        };
-
+        // Connect to the resolved address, but verify TLS and send SNI/Host
+        // for the configured upstream itself, not the incoming request's Host.
+        httplib::SSLClient cli{ upstream.address, upstream.https_port };
+        if (upstream.address != ip) cli.set_hostname_addr_map({ { upstream.address, ip } });
+        cli.set_connection_timeout(5);
+        cli.set_read_timeout(10);
+        cli.set_write_timeout(5);
+        httplib::Headers headers{ { "User-Agent", req.get_header_value("User-Agent") } };
         httplib::Result response{ cli.Post("/growtopia/server_data.php", headers, req.params) };
-        if (!response) {
-            spdlog::error(
-                "Response is null: httplib::Error::{}",
-                magic_enum::enum_name(response.error())
-            );
-
+        if (!response || response.error() != httplib::Error::Success) {
+            spdlog::error("HTTPS metadata from {}:{} failed: {}", upstream.address, upstream.https_port,
+                          httplib::to_string(response.error()));
             res.status = 502;
-            res.set_content("Failed to get response from server", "text/plain");
+            res.set_content("Upstream HTTPS request failed", "text/plain");
             return true;
         }
-
-        if (response.error() != httplib::Error::Success || response->status != 200) {
-            spdlog::error(
-                "Failed to get response: {}",
-                response.error() == httplib::Error::Success
-                    ? fmt::format("HTTP status: {}", response->status)
-                    : fmt::format("HTTP error: {}", httplib::to_string(response.error()))
-            );
-
+        if (response->status != 200) {
+            spdlog::error("Metadata endpoint returned HTTP {}", response->status);
             res.status = 502;
-            res.set_content("Failed to get response from server", "text/plain");
+            res.set_content("Unexpected upstream HTTP status", "text/plain");
             return true;
         }
 
@@ -148,17 +143,17 @@ void WebServer::listen_internal()
             return true;
         }
 
-        spdlog::info("Original server_data.php response:\n{}", text_parse);
-
-        pending_address_ = text_parse.get("server", 0);
-
-        std::string port{ text_parse.get("port", 0) };
-        if (
-            auto [ptr, ec] = std::from_chars(port.data(), port.data() + port.size(), pending_port_);
-            ec != std::errc{}
-        ) {
-            spdlog::error("Failed to parse port from server_data.php response");
-            res.status = 500;
+        auto address = text_parse.get("server");
+        auto port = text_parse.get("port");
+        if (address.ends_with('\r')) address.pop_back();
+        if (port.ends_with('\r')) port.pop_back();
+        std::uint16_t game_port{};
+        const auto end = port.data() + port.size();
+        const auto [ptr, ec] = std::from_chars(port.data(), end, game_port);
+        if (!utils::network::is_valid_server_address(address) || ec != std::errc{} || ptr != end || game_port == 0) {
+            spdlog::error("Invalid game server address or port in metadata");
+            res.status = 502;
+            res.set_content("Invalid upstream game endpoint", "text/plain");
             return true;
         }
 
@@ -166,32 +161,28 @@ void WebServer::listen_internal()
         text_parse.set("port", { std::to_string(config_.get_server_config().port) });
         text_parse.set("type2", { "1" });
 
-        spdlog::debug("Modified server_data.php response:\n{}", text_parse);
-
         res.set_content(text_parse.get_raw(), "text/html");
+        std::lock_guard lock{ pending_mutex_ };
+        pending_.emplace(std::move(address), game_port);
         return true;
     });
-
-    https_server_.listen_after_bind();
 }
 
-void WebServer::on_client_connect(const event::Event& e)
+void WebServer::on_client_connect(const event::Event&)
 {
-    if (pending_port_ == 65535) {
-        return;
+    std::optional<Endpoint> endpoint;
+    {
+        std::lock_guard lock{ pending_mutex_ };
+        endpoint = std::exchange(pending_, std::nullopt);
     }
-
-    spdlog::info("Connecting to Growtopia server at {}:{}", pending_address_, pending_port_);
-
-    client_.connect(pending_address_, pending_port_);
-
-    pending_address_.clear();
-    pending_port_ = 65535;
+    if (endpoint && !client_.connect(endpoint->first, endpoint->second)) {
+        spdlog::error("Cannot connect to game endpoint {}:{}", endpoint->first, endpoint->second);
+    }
 }
 
-void WebServer::on_client_disconnect(const event::Event& e)
+void WebServer::on_client_disconnect(const event::Event&)
 {
-    pending_address_.clear();
-    pending_port_ = 65535;
+    std::lock_guard lock{ pending_mutex_ };
+    pending_.reset();
 }
 }

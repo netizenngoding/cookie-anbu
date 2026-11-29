@@ -77,13 +77,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path $out | Out-Null
 
           # 1) main binary
-          $exe = Get-ChildItem -Path build -Recurse -File -Filter *.exe |
-            Where-Object { $_.Name -in @("Proxy.exe", "GTProxy.exe") } |
-            Select-Object -First 1
-          if (-not $exe) {
-            $exe = Get-ChildItem -Path build -Recurse -File -Filter *.exe | Select-Object -First 1
-          }
-          if (-not $exe) { throw "Executable not found under build/" }
+          $exe = Get-Item -LiteralPath "build/src/${{ env.BUILD_TYPE }}/Proxy.exe"
+          Copy-Item -LiteralPath (Join-Path $exe.DirectoryName "Start-Proxy.cmd") -Destination $out
           Copy-Item -LiteralPath $exe.FullName -Destination $out -Force
           Write-Host "binary: $($exe.FullName)"
 
@@ -173,6 +168,10 @@ jobs:
           $dllCount = (Get-ChildItem -Path $out -Filter *.dll -File).Count
           Get-ChildItem -Path $out | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
           Write-Host "DLL count: $dllCount"
+
+      - name: Check packaged startup (offline)
+        shell: pwsh
+        run: python tests/check_startup.py output/Proxy.exe
 
       - name: Upload artifact
         uses: actions/upload-artifact@v6
