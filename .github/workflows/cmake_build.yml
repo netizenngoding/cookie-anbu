@@ -36,7 +36,7 @@ jobs:
       - name: Install Conan
         run: |
           python -m pip install --upgrade pip
-          pip install "conan>=2.0,<3"
+          pip install "conan>=2.5,<3"
           conan --version
 
       - name: Cache Conan packages
@@ -60,7 +60,8 @@ jobs:
           # HTTPLIB_USE_OPENSSL_IF_AVAILABLE pulls in whatever OpenSSL happens to sit on
           # PATH (the runner ships one inside Git for Windows); the proxy uses the Conan
           # LibreSSL build instead, which keeps the resulting exe self-contained
-          cmake -S . -B build "-DCMAKE_BUILD_TYPE=$cfg" "-DCONAN_INSTALL_BUILD_CONFIGURATIONS=$conanCfg" "-DHTTPLIB_USE_OPENSSL_IF_AVAILABLE=OFF" @mapArgs "-DGTPROXY_BUILD_VERSION=${{ github.run_number }}"
+          $deployDir = (Join-Path $env:GITHUB_WORKSPACE "build/runtime-deps").Replace('\', '/')
+          cmake -S . -B build "-DCONAN_INSTALL_ARGS=--build=missing;--deployer=runtime_deploy;--deployer-folder=$deployDir" "-DCMAKE_BUILD_TYPE=$cfg" "-DCONAN_INSTALL_BUILD_CONFIGURATIONS=$conanCfg" "-DHTTPLIB_USE_OPENSSL_IF_AVAILABLE=OFF" @mapArgs "-DGTPROXY_BUILD_VERSION=${{ github.run_number }}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build
@@ -76,98 +77,24 @@ jobs:
           $out = Join-Path $env:GITHUB_WORKSPACE "output"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
 
-          # 1) main binary
-          $exe = Get-Item -LiteralPath "build/src/${{ env.BUILD_TYPE }}/Proxy.exe"
-          Copy-Item -LiteralPath (Join-Path $exe.DirectoryName "Start-Proxy.cmd") -Destination $out
-          Copy-Item -LiteralPath $exe.FullName -Destination $out -Force
-          Write-Host "binary: $($exe.FullName)"
-
-          # 2) DLLs that are already next to the build output
-          Get-ChildItem -Path build -Recurse -File -Filter *.dll |
-            ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $out -Force }
-
-          # 3) DLLs referenced by the Conan generated CMake files (imported targets)
-          $refs = @()
-          Get-ChildItem -Path build -Recurse -File | Where-Object { $_.Extension -eq ".cmake" } | ForEach-Object {
-            $text = Get-Content -Raw -LiteralPath $_.FullName
-            if ($text) {
-              $refs += [regex]::Matches($text, '"([^"\r\n]+\.dll)"') | ForEach-Object { $_.Groups[1].Value }
-            }
-          }
-          $copied = 0
-          foreach ($ref in ($refs | Sort-Object -Unique)) {
-            if (Test-Path -LiteralPath $ref -PathType Leaf) {
-              Copy-Item -LiteralPath $ref -Destination $out -Force
-              $copied++
-            }
-          }
-          Write-Host "imported-target DLL references: $($refs.Count) unique, copied: $copied"
-
-          # 4) shared runtime DLLs from the Conan package cache (CMake does not copy them)
-          $homes = @()
-          $configHome = & conan config home 2>$null
-          if ($configHome) { $homes += ($configHome | Select-Object -First 1).Trim() }
-          if ($env:USERPROFILE) { $homes += (Join-Path $env:USERPROFILE ".conan2") }
-          foreach ($conanHome in ($homes | Sort-Object -Unique)) {
-            $pkgCache = Join-Path $conanHome "p"
-            if (-not (Test-Path -LiteralPath $pkgCache)) { Write-Host "conan cache not found: $pkgCache"; continue }
-            $cacheDlls = Get-ChildItem -Path $pkgCache -Recurse -File -Filter *.dll -ErrorAction SilentlyContinue
-            Write-Host "conan cache $pkgCache -> $($cacheDlls.Count) dll(s)"
-            $cacheDlls | Where-Object { $_.Length -lt 60MB } |
-              ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $out -Force }
+          $bin = "build/src/${{ env.BUILD_TYPE }}"
+          foreach ($item in @("Proxy.exe", "Start-Proxy.cmd", "resources", "scripts")) {
+            Copy-Item -LiteralPath (Join-Path $bin $item) -Destination $out -Recurse
           }
 
-          # 5) resolve every non-system dependency of the exe (dumpbin from MSVC)
-          $dumpbin = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-          if ($dumpbin) {
-            $dump = & $dumpbin.FullName /nologo /dependents $exe.FullName | Out-String
-            Write-Host $dump
-            $deps = [regex]::Matches($dump, "(?m)^\s+([^\s]+\.dll)\s*$") | ForEach-Object { $_.Groups[1].Value }
-            $systemPrefixes = @("api-ms-win-", "ext-ms-")
-            $roots = @()
-            if ($env:USERPROFILE) { $roots += (Join-Path $env:USERPROFILE ".conan2") }
-            $roots += "C:\Program Files\Git", "C:\Program Files\OpenSSL-Win64", "C:\hostedtoolcache", "C:\Program Files\Microsoft Visual Studio"
-            foreach ($dep in ($deps | Sort-Object -Unique)) {
-              if (Test-Path -LiteralPath (Join-Path $out $dep)) { continue }
-              if ($systemPrefixes | Where-Object { $dep.StartsWith($_) }) { continue }
-              if (Test-Path -LiteralPath (Join-Path $env:SystemRoot "System32\$dep")) { continue }
-              $hit = $null
-              foreach ($root in $roots) {
-                if (-not (Test-Path -LiteralPath $root)) { continue }
-                $hit = Get-ChildItem -Path $root -Recurse -File -Filter $dep -ErrorAction SilentlyContinue | Select-Object -First 1
-                if ($hit) { break }
-              }
-              if ($hit) {
-                Copy-Item -LiteralPath $hit.FullName -Destination $out -Force
-                Write-Host "bundled $dep from $($hit.DirectoryName)"
-              } else {
-                Write-Warning "dependency not found on the runner: $dep"
-              }
-            }
-          } else {
-            Write-Warning "dumpbin not found, skipping dependency resolution"
-          }
+          # Only DLLs from the active dependency graph and this build's output.
+          # Scanning the entire cache or Git for Windows can mix incompatible runtimes.
+          Get-ChildItem -LiteralPath build/runtime-deps -Recurse -File -Filter *.dll |
+            Copy-Item -Destination $out -Force
+          Get-ChildItem -LiteralPath $bin -File -Filter *.dll | Copy-Item -Destination $out -Force
 
-          # 6) MSVC runtime DLLs so the artifact also runs without the VC++ redistributable
-          $crt = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-          if ($crt) {
-            Write-Host "msvc runtime: $($crt.FullName)"
-            Copy-Item -Path (Join-Path $crt.FullName "*.dll") -Destination $out -Force
-          } else {
-            Write-Warning "MSVC redistributable CRT folder not found"
-          }
-
-          # 7) runtime folders the proxy needs next to the exe
-          foreach ($dir in @("resources", "scripts")) {
-            $src = Join-Path $exe.DirectoryName $dir
-            if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination $out -Recurse -Force }
-          }
-
-          $dllCount = (Get-ChildItem -Path $out -Filter *.dll -File).Count
-          Get-ChildItem -Path $out | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
-          Write-Host "DLL count: $dllCount"
+          # Use the redistributables for the configured MSVC toolset, not the
+          # first (often oldest) Redist directory on the machine.
+          cmake --install build --config ${{ env.BUILD_TYPE }} --component WindowsRuntime --prefix "$out"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $crt = Get-Item -LiteralPath (Join-Path $out "msvcp140.dll")
+          Write-Host "Bundled MSVC runtime: $($crt.VersionInfo.FileVersion)"
+          Get-ChildItem -LiteralPath $out | Select-Object Name, Length | Format-Table -AutoSize
 
       - name: Check packaged startup (offline)
         shell: pwsh

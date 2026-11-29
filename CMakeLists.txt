@@ -9,6 +9,13 @@ set(CMAKE_PROJECT_TOP_LEVEL_INCLUDES
 cmake_minimum_required(VERSION 3.24)
 project(GTProxy VERSION 3.0.0)
 
+if(MSVC)
+    # Package the compiler's redistributable CRT, never a random older copy from PATH.
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ".")
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT WindowsRuntime)
+    include(InstallRequiredSystemLibraries)
+endif()
+
 add_subdirectory(lib)
 add_subdirectory(src)
 
