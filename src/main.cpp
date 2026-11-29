@@ -19,6 +19,7 @@ int main(int argc, char** argv)
         std::fputs("Usage: Proxy [--check]\n", stderr);
         return 2;
     }
+    if (check) std::fputs("[check] Initializing logging\n", stderr);
     try {
         core::initialize_logger();
     } catch (const std::exception& e) {
@@ -28,7 +29,9 @@ int main(int argc, char** argv)
 
     try {
         if (check) {
+            std::fputs("[check] Reading config.json\n", stderr);
             core::Config config{};
+            std::fputs("[check] Loading local TLS files\n", stderr);
             core::WebServer::check_tls_resources();
             spdlog::info("Local configuration and TLS files loaded. No ports opened or upstream contacted.");
             return 0;
