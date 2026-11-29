@@ -47,10 +47,24 @@ jobs:
           restore-keys: conan-${{ runner.os }}-
 
       - name: Configure CMake (Conan dependencies are installed here)
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=$env:BUILD_TYPE -DCONAN_INSTALL_BUILD_CONFIGURATIONS=$env:BUILD_TYPE -DGTPROXY_BUILD_VERSION=${{ github.run_number }}
+        shell: pwsh
+        run: |
+          $cfg = "${{ env.BUILD_TYPE }}"
+          # conancenter ships prebuilt Debug/Release binaries only; map the other
+          # configurations onto Release so no dependency has to be rebuilt from source
+          if ($cfg -eq "Debug") { $conanCfg = "Debug" } else { $conanCfg = "Release" }
+          $mapArgs = @()
+          if ($cfg -eq "MinSizeRel")     { $mapArgs += "-DCMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL=Release" }
+          if ($cfg -eq "RelWithDebInfo") { $mapArgs += "-DCMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO=Release" }
+          Write-Host "CMAKE_BUILD_TYPE=$cfg / conan build_type=$conanCfg"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=$cfg -DCONAN_INSTALL_BUILD_CONFIGURATIONS=$conanCfg @mapArgs -DGTPROXY_BUILD_VERSION=${{ github.run_number }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build
-        run: cmake --build build --config $env:BUILD_TYPE --parallel
+        shell: pwsh
+        run: |
+          cmake --build build --config ${{ env.BUILD_TYPE }} --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Collect exe + DLLs + resources
         shell: pwsh
