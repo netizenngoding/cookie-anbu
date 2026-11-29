@@ -24,7 +24,9 @@ def main(executable):
             result = subprocess.run([str(exe), *args], cwd=root, env=env, timeout=20,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             if result.returncode != code or message not in result.stdout:
-                raise RuntimeError(f"{args} returned {result.returncode}: {result.stdout}")
+                status = result.returncode & 0xffffffff  # Preserve a Windows loader/crash status.
+                raise RuntimeError(f"Expected exit {code} and {message!r}; got {result.returncode} "
+                                   f"(0x{status:08X}): {result.stdout or '[no console output]'}")
 
         check(0, "No ports opened")
         config = root / "config.json"
@@ -56,4 +58,11 @@ def main(executable):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve(strict=True))
+    try:
+        main(Path(sys.argv[1]).resolve(strict=True))
+    except Exception as error:
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            # Show the actual startup failure on the Actions/checks page, not just "exit code 1".
+            detail = str(error).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            print(f"::error title=Packaged startup failed::{detail}", flush=True)
+        raise
