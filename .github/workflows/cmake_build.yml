@@ -105,16 +105,31 @@ jobs:
           }
           Write-Host "imported-target DLL references: $($refs.Count) unique, copied: $copied"
 
-          # 4) Fallback: take every runtime DLL from the Conan cache bin folders
-          if (-not (Get-ChildItem -Path $out -Filter *.dll -File -ErrorAction SilentlyContinue)) {
-            $cache = Join-Path $env:USERPROFILE ".conan2\p"
-            if (Test-Path -LiteralPath $cache) {
-              Get-ChildItem -Path $cache -Recurse -File -Filter *.dll |
-                ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $out -Force }
-            }
+          # 4) shared runtime DLLs from the Conan package cache (CMake does not copy them)
+          $homes = @()
+          $configHome = & conan config home 2>$null
+          if ($configHome) { $homes += ($configHome | Select-Object -First 1).Trim() }
+          if ($env:USERPROFILE) { $homes += (Join-Path $env:USERPROFILE ".conan2") }
+          foreach ($home in ($homes | Sort-Object -Unique)) {
+            $pkgCache = Join-Path $home "p"
+            if (-not (Test-Path -LiteralPath $pkgCache)) { Write-Host "conan cache not found: $pkgCache"; continue }
+            Write-Host "scanning conan cache: $pkgCache"
+            Get-ChildItem -Path $pkgCache -Recurse -File -Filter *.dll |
+              Where-Object { $_.Length -lt 60MB } |
+              ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $out -Force }
           }
 
-          # 5) runtime folders the proxy needs next to the exe
+          # 5) MSVC runtime DLLs so the artifact also runs without the VC++ redistributable
+          $crt = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if ($crt) {
+            Write-Host "msvc runtime: $($crt.FullName)"
+            Copy-Item -Path (Join-Path $crt.FullName "*.dll") -Destination $out -Force
+          } else {
+            Write-Warning "MSVC redistributable CRT folder not found"
+          }
+
+          # 6) runtime folders the proxy needs next to the exe
           foreach ($dir in @("resources", "scripts")) {
             $src = Join-Path $exe.DirectoryName $dir
             if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination $out -Recurse -Force }
