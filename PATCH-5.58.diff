@@ -11,7 +11,7 @@ index 30ca460..f8d6cd9 100644
  - Includes a built-in http server with metadata from the Growtopia client.
  - Works well with sub-server redirection.
  - Supports packet debugging and modification.
-@@ -48,6 +48,44 @@ To build from source:
+@@ -48,5 +48,43 @@ To build from source:
      $ cmake --build .
      ```
  
@@ -55,7 +55,6 @@ index 30ca460..f8d6cd9 100644
 +
  ## License
  
- This project is licensed under the MIT License. See the [LICENSE](https://github.com/ZTzTopia/GTProxy/blob/main/LICENSE) file for details.
 diff --git a/src/core/config.hpp b/src/core/config.hpp
 index 0537d47..b333abf 100644
 --- a/src/core/config.hpp

@@ -28,8 +28,9 @@ CARA PALING CEPAT (tanpa compile)
 EXE Windows TIDAK memuat sertifikat. cert.pem, key.pem dan items.dat
 adalah file runtime di folder resources/. Jadi cukup:
 
-1. Download GTProxy release resmi (Windows) dari
-   https://github.com/ZTzTopia/GTProxy/releases
+1. Cek rilis Windows untuk fork ini di
+   https://github.com/netizenngoding/cookie-anbu/releases
+   Kalau belum ada rilis, lihat opsi GitHub Actions di BUILD-WINDOWS.txt.
 2. Extract foldernya.
 3. Timpa folder resources/ dengan isi GTProxy-resources-fixed.zip
    (cert.pem, key.pem).  <-- INI YANG MEMPERBAIKI LOGIN

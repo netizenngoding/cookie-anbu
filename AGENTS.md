@@ -12,7 +12,8 @@ Supports Windows, GNU/Linux, and macOS.
 
 ```bash
 pip install "conan>2.0"
-git clone --recurse-submodules https://github.com/ZTzTopia/GTProxy.git
+git clone --recurse-submodules https://github.com/netizenngoding/cookie-anbu.git
+cd cookie-anbu
 ```
 
 ### Configure and Build
