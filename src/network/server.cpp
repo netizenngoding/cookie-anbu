@@ -15,7 +15,7 @@ Server::Server(core::Config& config, event::Dispatcher& dispatcher)
     , peer_{ nullptr }
 {
     if (!host_) {
-        throw std::runtime_error{"Failed to create proxy server host"};
+        throw std::runtime_error{ fmt::format("Cannot start local game listener on 127.0.0.1 UDP port {}. Check if another instance is running.", config.get_server_config().port) };
     }
 
     spdlog::info(
@@ -28,7 +28,7 @@ Server::Server(core::Config& config, event::Dispatcher& dispatcher)
 ENetHost* Server::create_host(std::uint16_t port)
 {
     ENetAddress address{};
-    address.host = ENET_HOST_ANY;
+    if (enet_address_set_host_ip(&address, "127.0.0.1") != 0) return nullptr;
     address.port = port;
 
     ENetHost* host{ enet_host_create(&address, 1, 2, 0, 0) };

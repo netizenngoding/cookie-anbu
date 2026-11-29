@@ -29,7 +29,7 @@ void ConnectionHandler::setup_connection_handlers()
         dispatcher_,
         event::Type::ClientConnect,
         dispatcher_.append_listener(event::Type::ClientConnect, [this](const event::Event&) {
-            if (pending_port_ == 65535) {
+            if (pending_port_ == 0) {
                 return;
             }
 
@@ -37,7 +37,7 @@ void ConnectionHandler::setup_connection_handlers()
             client_.connect(pending_address_, pending_port_);
 
             pending_address_.clear();
-            pending_port_ = 65535;
+            pending_port_ = 0;
         })
     );
 
@@ -76,7 +76,7 @@ void ConnectionHandler::setup_on_send_to_server_handler()
         on_send_to_server_type,
         dispatcher_.append_listener(on_send_to_server_type, [this](const event::Event& event) {
             const auto* evt = dynamic_cast<const event::TypedPacketEvent<packet::PacketId::OnSendToServer>*>(&event);
-            if (!evt) {
+            if (!evt || evt->direction != event::Direction::ClientBound) {
                 return;
             }
 

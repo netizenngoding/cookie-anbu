@@ -1,73 +1,60 @@
+#include <atomic>
 #include <csignal>
+#include <cstdio>
+#include <string_view>
 #include <spdlog/spdlog.h>
 
 #include "core/core.hpp"
 #include "core/logger.hpp"
 
-std::unique_ptr<core::Core> g_core{ nullptr };
-
-void signal_handler(int signal)
-{
-    if (!g_core) {
-        return;
-    }
-
-    spdlog::info("Interrupted by signal {}, stopping...", signal);
-    g_core->stop();
+namespace {
+std::atomic_flag interrupted{};
+void signal_handler(int) { interrupted.test_and_set(std::memory_order_relaxed); }
 }
 
-int main()
+int main(int argc, char** argv)
 {
-try {
-        core::Logger logger{};
-
-        std::vector<spdlog::sink_ptr> sinks{
-            core::Logger::create_console_sink(),
-            core::Logger::create_file_sink()
-        };
-
-        logger.set_logger(std::make_shared<spdlog::logger>("GTProxy", sinks.begin(), sinks.end()));
-        logger.get_logger()->set_level(spdlog::level::trace);
-
-        spdlog::register_logger(logger.get_logger());
-        spdlog::set_default_logger(logger.get_logger());
-        spdlog::set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%t] [%^%l%$] %v");
+    const bool check = argc == 2 && std::string_view{ argv[1] } == "--check";
+    if (argc != 1 && !check) {
+        std::fputs("Usage: Proxy [--check]\n", stderr);
+        return 2;
     }
-    catch (const spdlog::spdlog_ex& ex) {
-        spdlog::error("Log initialization failed: {}", ex.what());
+    try {
+        core::initialize_logger();
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "Log initialization failed: %s\n", e.what());
         return 1;
     }
 
     try {
+        if (check) {
+            core::Config config{};
+            core::WebServer::check_tls_resources();
+            spdlog::info("Local configuration and TLS files loaded. No ports opened or upstream contacted.");
+            return 0;
+        }
+
         spdlog::info(
             "Starting GTProxy (v{}.{}.{}{})",
             GTPROXY_VERSION_MAJOR,
             GTPROXY_VERSION_MINOR,
             GTPROXY_VERSION_PATCH,
 #ifdef GTPROXY_BUILD_VERSION
-            fmt::format!("-{}", GTPROXY_BUILD_VERSION)
+            fmt::format("-{}", GTPROXY_BUILD_VERSION)
 #else
             ""
 #endif
         );
 
-        g_core = std::make_unique<core::Core>();
-
+        core::Core app{};
         std::signal(SIGINT, signal_handler);
         std::signal(SIGTERM, signal_handler);
-
-        g_core->run();
-    }
-    catch (const std::runtime_error& e) {
-        spdlog::error("Runtime error: {}", e.what());
-        return 1;
-    }
-    catch (const std::exception& ex) {
-        spdlog::error("Exception: {}", ex.what());
+        app.run(interrupted);
+    } catch (const std::exception& e) {
+        spdlog::error("Proxy stopped: {}", e.what());
         return 1;
     }
 
     spdlog::info("GTProxy stopped");
-    spdlog::shutdown();
     return 0;
 }

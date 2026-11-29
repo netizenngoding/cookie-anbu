@@ -17,14 +17,21 @@
 #include "../scripting/bindings/item_bindings.hpp"
 
 namespace core {
-Core::Core()
-    : running_{ true }
-    , scheduler_{ std::make_shared<Scheduler>() }
+Core::ENetRuntime::ENetRuntime()
 {
     if (enet_initialize() != 0) {
         throw std::runtime_error{ "Failed to initialize ENet" };
     }
+}
 
+Core::ENetRuntime::~ENetRuntime()
+{
+    enet_deinitialize();
+}
+
+Core::Core()
+    : scheduler_{ std::make_shared<Scheduler>() }
+{
     server_ = std::make_unique<network::Server>(config_, dispatcher_);
     client_ = std::make_unique<network::Client>(config_, dispatcher_);
     web_server_ = std::make_unique<WebServer>(config_, dispatcher_, *client_, *server_);
@@ -63,18 +70,13 @@ Core::Core()
     spdlog::info("Core initialized successfully");
 }
 
-Core::~Core()
-{
-    enet_deinitialize();
-}
-
-void Core::run() const
+void Core::run(const std::atomic_flag& interrupted) const
 {
     constexpr auto sleep_timer = std::chrono::microseconds{ 5000 };
     auto prev = std::chrono::high_resolution_clock::now();
     auto sleep_duration = sleep_timer;
 
-    while (running_) {
+    while (!interrupted.test(std::memory_order_relaxed)) {
         const auto now = std::chrono::high_resolution_clock::now();
         const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(now - prev);
         prev = now;

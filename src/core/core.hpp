@@ -1,4 +1,6 @@
 #pragma once
+#include <atomic>
+
 #include "config.hpp"
 #include "scheduler.hpp"
 #include "web_server.hpp"
@@ -18,16 +20,18 @@ namespace core {
 class Core final : public utils::types::Immobile {
 public:
     Core();
-    ~Core();
 
-    void run() const;
-    void stop() { running_ = false; }
+    void run(const std::atomic_flag& interrupted) const;
 
     [[nodiscard]] Config& get_config() { return config_; }
 
 private:
     Config config_;
-    bool running_;
+    // Construct before the hosts and tear down Winsock only after they are gone.
+    struct ENetRuntime {
+        ENetRuntime();
+        ~ENetRuntime();
+    } enet_;
 
     event::Dispatcher dispatcher_;
     std::shared_ptr<Scheduler> scheduler_;

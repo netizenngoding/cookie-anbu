@@ -7,6 +7,7 @@ public:
     struct ServerConfig {
         int port{ 16999 };
         std::string address{ "www.growtopia1.com" };
+        int https_port{ 443 }; // Upstream metadata service, not the local game port.
     };
 
     struct ClientConfig {
@@ -16,10 +17,10 @@ public:
     };
 
     struct LogConfig {
-        bool print_message{ true };
+        bool print_message{ false };
         bool print_game_update_packet{ false };
-        bool print_variant{ true };
-        bool print_extra{ true };
+        bool print_variant{ false };
+        bool print_extra{ false };
     };
 
     struct CommandConfig {

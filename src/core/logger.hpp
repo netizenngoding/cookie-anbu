@@ -1,39 +1,30 @@
 #pragma once
-#include <utility>
+#include <memory>
+#include <vector>
+
 #include <spdlog/spdlog.h>
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 
 namespace core {
-class Logger {
-public:
-    Logger() = default;
-    ~Logger() { logger_->flush(); }
-
-    [[nodiscard]] static std::shared_ptr<spdlog::sinks::stdout_color_sink_mt> create_console_sink()
-    {
-        auto console_sink{ std::make_shared<spdlog::sinks::stdout_color_sink_mt>() };
+inline void initialize_logger()
+{
+    auto console = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
 #ifdef GTPROXY_DEBUG
-        console_sink->set_level(spdlog::level::trace);
+    console->set_level(spdlog::level::trace);
 #else
-        console_sink->set_level(spdlog::level::info);
+    console->set_level(spdlog::level::info);
 #endif
-        return console_sink;
+    std::vector<spdlog::sink_ptr> sinks{ console };
+    try {
+        sinks.push_back(std::make_shared<spdlog::sinks::rotating_file_sink_mt>("proxy.log", 2 * 1024 * 1024, 4));
+    } catch (const spdlog::spdlog_ex& e) {
+        spdlog::warn("Cannot write proxy.log; logging to console only: {}", e.what());
     }
-
-    [[nodiscard]] static std::shared_ptr<spdlog::sinks::rotating_file_sink_mt> create_file_sink()
-    {
-        return std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
-            "proxy.log",
-            1024 * 1024 * 2,
-            4
-        );
-    }
-
-    [[nodiscard]] std::shared_ptr<spdlog::logger> get_logger() const { return logger_; }
-    void set_logger(std::shared_ptr<spdlog::logger> logger) { logger_ = std::move(logger); }
-
-private:
-    std::shared_ptr<spdlog::logger> logger_;
-};
+    auto logger = std::make_shared<spdlog::logger>("GTProxy", sinks.begin(), sinks.end());
+    logger->set_level(spdlog::level::trace);
+    logger->flush_on(spdlog::level::err);
+    spdlog::set_default_logger(logger);
+    spdlog::set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%t] [%^%l%$] %v");
+}
 }

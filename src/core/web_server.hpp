@@ -1,6 +1,9 @@
 #pragma once
 #include <httplib.h>
+#include <mutex>
+#include <optional>
 #include <thread>
+#include <utility>
 
 #include "../core/config.hpp"
 #include "../event/event.hpp"
@@ -18,10 +21,10 @@ public:
         network::Server& server
     );
     ~WebServer();
+    static void check_tls_resources();
 
 private:
     void setup_server();
-    void listen_internal();
 
     void on_client_connect(const event::Event& e);
     void on_client_disconnect(const event::Event& e);
@@ -36,7 +39,8 @@ private:
     httplib::SSLServer https_server_;
     std::thread server_thread_;
 
-    std::string pending_address_;
-    uint16_t pending_port_;
+    using Endpoint = std::pair<std::string, std::uint16_t>;
+    std::mutex pending_mutex_;
+    std::optional<Endpoint> pending_;
 };
 }
